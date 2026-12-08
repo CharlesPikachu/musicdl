@@ -1,0 +1,23 @@
+services:
+  musicdl-cloud:
+    build:
+      context: ../cloud
+      dockerfile: Dockerfile
+    container_name: musicdl-cloud
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    env_file:
+      - ../cloud/.env
+    volumes:
+      - musicdl-data:/data/musicdl
+      - musicdl-cache:/data/.cache
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8765/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  musicdl-data:
+  musicdl-cache:

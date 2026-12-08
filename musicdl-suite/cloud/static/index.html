@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>musicdl</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>musicdl</h1>
+    <button id="settingsBtn" class="ghost">设置</button>
+  </header>
+
+  <section id="settings" class="card hidden">
+    <label>API 地址 <input id="apiBase" placeholder="留空=同源"></label>
+    <label>API Token <input id="apiToken" type="password" placeholder="可选"></label>
+    <button id="saveSettings">保存</button>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <input id="keyword" placeholder="搜索歌曲 / 歌手">
+      <button id="searchBtn">搜索</button>
+    </div>
+    <div id="sources" class="chips"></div>
+    <div class="row">
+      <input id="playlistUrl" placeholder="或粘贴歌单链接">
+      <button id="playlistBtn" class="ghost">下载歌单</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="section-head">
+      <h2>搜索结果</h2>
+      <span id="selectedInfo"></span>
+    </div>
+    <div id="results" class="results"><p class="muted">暂无结果</p></div>
+    <button id="downloadBtn" class="primary" disabled>下载选中</button>
+  </section>
+
+  <section class="card">
+    <div class="section-head">
+      <h2>任务</h2>
+      <button id="refreshTasks" class="ghost small">刷新</button>
+    </div>
+    <div id="tasks" class="tasks"><p class="muted">暂无任务</p></div>
+  </section>
+
+  <section class="card">
+    <div class="section-head">
+      <h2>文件</h2>
+      <button id="refreshFiles" class="ghost small">刷新</button>
+    </div>
+    <div id="files" class="files"><p class="muted">暂无文件</p></div>
+  </section>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

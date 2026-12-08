@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">musicdl</string>
+    <string name="default_url">http://YOUR_SERVER_IP:8765/</string>
+    <string name="settings_title">服务器设置</string>
+    <string name="hint_url">服务器地址（含 http:// 和端口）</string>
+    <string name="hint_token">API Token（可选）</string>
+    <string name="saved">已保存，正在重新加载</string>
+</resources>

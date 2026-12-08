@@ -1,0 +1,17 @@
+[Unit]
+Description=musicdl cloud API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=musicdl
+Group=musicdl
+WorkingDirectory=/opt/musicdl-cloud
+EnvironmentFile=/opt/musicdl-cloud/.env
+ExecStart=/opt/musicdl-cloud/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8765
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
