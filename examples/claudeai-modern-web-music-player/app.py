@@ -14,10 +14,12 @@ Author:
 '''
 import os
 import re
+import sys
 import time
 import uuid
 import json
 import queue
+import inspect
 import threading
 import requests
 from flask import Flask, request, Response, jsonify, send_from_directory, stream_with_context
@@ -216,11 +218,23 @@ def search_stream(keyword, sources):
 
 
 def _safe_search(client, keyword, url, bucket, progress):
+    '''Call musicdl's private `_search`, adapting to whichever kwargs this
+    installed musicdl version actually accepts: `progress_id` existed in older
+    builds and was dropped in later ones, and passing it blindly aborted every
+    search with a TypeError.'''
     try:
-        client._search(keyword=keyword, search_url=url, request_overrides={},
-                        song_infos=bucket, progress=progress, progress_id=0)
-    except Exception:
-        pass
+        wanted = {'keyword': keyword, 'search_url': url, 'request_overrides': {},
+                  'song_infos': bucket, 'progress': progress, 'progress_id': 0}
+        try:
+            accepted = set(inspect.signature(client._search).parameters)
+            kwargs = {k: v for k, v in wanted.items() if k in accepted}
+        except (TypeError, ValueError):
+            kwargs = {'keyword': keyword, 'search_url': url, 'request_overrides': {},
+                      'song_infos': bucket, 'progress': progress}
+        client._search(**kwargs)
+    except Exception as err:
+        print(f'[musicdl] _search failed for {client.__class__.__name__}: {err!r}',
+              file=sys.stderr, flush=True)
 
 
 def _drain(buckets, cursors, source, seen, lock, emit):
