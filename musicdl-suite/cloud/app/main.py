@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -30,7 +30,7 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 # ---------------- auth ----------------
 def verify_token(
-    x_api_key: str | None = None,
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     token: str | None = Query(default=None),
 ) -> None:
     if not config.API_TOKEN:

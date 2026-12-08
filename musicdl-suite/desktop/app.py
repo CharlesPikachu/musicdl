@@ -228,8 +228,11 @@ class MainWindow(QMainWindow):
                 source_item = QTableWidgetItem(source.replace("MusicClient", ""))
                 source_item.setData(0x0100, source)  # Qt.UserRole: keep full client name
                 self.table.setItem(row, 1, source_item)
-                self.table.setItem(row, 2, QTableWidgetItem(str(song.get("title") or song.get("name") or song.get("songname") or "")))
-                self.table.setItem(row, 3, QTableWidgetItem(str(song.get("singer") or song.get("artist") or "")))
+                self.table.setItem(row, 2, QTableWidgetItem(str(song.get("title") or song.get("song_name") or song.get("name") or song.get("songname") or "")))
+                singers = song.get("singer") or song.get("singers") or song.get("artist") or ""
+                if isinstance(singers, list):
+                    singers = ", ".join(str(x) for x in singers)
+                self.table.setItem(row, 3, QTableWidgetItem(str(singers)))
                 self.table.setItem(row, 4, QTableWidgetItem(str(song.get("album") or "")))
         self.status.setText(f"搜索完成，共 {self.table.rowCount()} 首")
 

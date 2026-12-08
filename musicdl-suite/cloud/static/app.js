@@ -79,8 +79,9 @@
       if (!songs.length) return;
       html += '<div class="group"><div class="group-title">' + esc(source) + ' (' + songs.length + ')</div>';
       songs.forEach(function (song, index) {
-        var title = song.title || song.songname || song.name || '未知标题';
-        var sub = [song.singer || song.artist || '', song.album || ''].filter(Boolean).join(' - ');
+        var title = song.title || song.song_name || song.songname || song.name || '未知标题';
+        var sub = [song.singer || song.singers || song.artist || '', song.album || ''].filter(Boolean).join(' - ');
+        if (Array.isArray(sub)) sub = sub.join(', ');
         html += '<label class="song"><input type="checkbox" data-source="' + esc(source) + '" data-index="' + index + '">' +
           '<span class="meta"><span class="title">' + esc(title) + '</span><br><span class="sub">' + esc(sub) + '</span></span></label>';
       });

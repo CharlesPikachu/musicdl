@@ -42,6 +42,15 @@ def serialize_song(song: Any) -> dict:
             result[key] = value
         else:
             result[key] = str(value)
+
+    # musicdl's SongInfo uses song_name/singers; expose common aliases so
+    # clients do not need to know the upstream schema.
+    if not result.get("title"):
+        result["title"] = result.get("song_name") or result.get("name") or result.get("songname") or ""
+    if isinstance(result.get("singers"), list):
+        result["singer"] = ", ".join(str(x) for x in result["singers"])
+    elif not result.get("singer"):
+        result["singer"] = result.get("artist") or ""
     return result
 
 
