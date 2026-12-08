@@ -140,17 +140,64 @@ def _track_payload(song_info, token):
 
 
 # ---------------------------------------------------------------------------
+# live searches: a newer keyword supersedes whatever is still running
+# ---------------------------------------------------------------------------
+class SearchRegistry:
+    '''One cancellation flag per live SSE search, so the browser can abandon a
+    slow search and start a new one immediately instead of waiting for it.'''
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._seq = 0
+        self._active = {}
+
+    def start(self, sid=None):
+        with self._lock:
+            self._seq += 1
+            sid = (sid or f'auto{self._seq}-{uuid.uuid4().hex[:6]}').strip()
+            event = threading.Event()
+            # a new search always wins over anything left running
+            for other, other_event in self._active.items():
+                if other != sid:
+                    other_event.set()
+            self._active[sid] = event
+            return sid, event
+
+    def cancel(self, sid):
+        with self._lock:
+            event = self._active.get(sid)
+        if event is None:
+            return False
+        event.set()
+        return True
+
+    def finish(self, sid):
+        with self._lock:
+            self._active.pop(sid, None)
+
+
+SEARCHES = SearchRegistry()
+
+
+# ---------------------------------------------------------------------------
 # streaming search: drive musicdl per result, emit each track as it resolves
 # ---------------------------------------------------------------------------
-def search_stream(keyword, sources):
+def search_stream(keyword, sources, cancel_event=None):
     '''Generator yielding SSE messages. Every source runs concurrently; each
-    resolved track is pushed the moment musicdl appends it to its result list.'''
+    resolved track is pushed the moment musicdl appends it to its result list.
+    When `cancel_event` is set the stream stops silently, because the browser
+    has already moved on to another keyword.'''
+    cancel_event = cancel_event or threading.Event()
+    cancelled = cancel_event.is_set
+
     out = queue.Queue()
     seen_identifiers = set()
     seen_lock = threading.Lock()
     active = {'n': 0}
 
     def emit(event, data):
+        if cancelled():
+            return
         out.put(f'event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n')
 
     def run_source(source):
@@ -177,14 +224,16 @@ def search_stream(keyword, sources):
             cursors = [0] * len(buckets)
             count = 0
             while True:
-                drained = _drain(buckets, cursors, source, seen_identifiers, seen_lock, emit)
+                drained = _drain(buckets, cursors, source, seen_identifiers, seen_lock, emit, cancelled)
                 count += drained
                 alive = any(t.is_alive() for t in threads)
-                if not alive or time.time() > deadline:
+                if cancelled() or not alive or time.time() > deadline:
                     break
                 time.sleep(0.12)
+            if cancelled():
+                return
             # final flush of anything that landed at the very end
-            count += _drain(buckets, cursors, source, seen_identifiers, seen_lock, emit)
+            count += _drain(buckets, cursors, source, seen_identifiers, seen_lock, emit, cancelled)
             timed_out = any(t.is_alive() for t in threads)
             emit('source_done', {'source': source, 'count': count, 'timed_out': timed_out})
         except Exception as err:
@@ -207,14 +256,18 @@ def search_stream(keyword, sources):
         threading.Thread(target=run_source, args=(source,), daemon=True).start()
 
     total = 0
-    while True:
-        msg = out.get()
+    while not cancelled():
+        try:
+            msg = out.get(timeout=0.5)
+        except queue.Empty:
+            continue
         if msg is None:
             break
         if msg.startswith('event: result'):
             total += 1
         yield msg
-    yield f'event: done\ndata: {{"count": {total}}}\n\n'
+    if not cancelled():
+        yield f'event: done\ndata: {{"count": {total}}}\n\n'
 
 
 def _safe_search(client, keyword, url, bucket, progress):
@@ -237,11 +290,13 @@ def _safe_search(client, keyword, url, bucket, progress):
               file=sys.stderr, flush=True)
 
 
-def _drain(buckets, cursors, source, seen, lock, emit):
+def _drain(buckets, cursors, source, seen, lock, emit, cancelled=lambda: False):
     '''Emit every newly-appeared track across all page buckets; dedup by id.'''
     emitted = 0
     for i, bucket in enumerate(buckets):
         while cursors[i] < len(bucket):
+            if cancelled():
+                return emitted
             song_info = bucket[cursors[i]]
             cursors[i] += 1
             try:
@@ -367,14 +422,35 @@ def api_search():
     if not keyword:
         return jsonify({'error': '请输入搜索关键词'}), 400
 
+    sid, cancel_event = SEARCHES.start(request.args.get('sid'))
+
     @stream_with_context
     def generate():
-        yield 'retry: 10000\n\n'
-        for msg in search_stream(keyword, sources):
-            yield msg
+        try:
+            yield f'event: search_start\ndata: {json.dumps({"sid": sid})}\n\n'
+            yield 'retry: 10000\n\n'
+            for msg in search_stream(keyword, sources, cancel_event):
+                yield msg
+        except GeneratorExit:
+            # browser hung up: stop the musicdl workers from emitting more
+            cancel_event.set()
+            raise
+        finally:
+            cancel_event.set()
+            SEARCHES.finish(sid)
 
     return Response(generate(), mimetype='text/event-stream',
                     headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+
+
+@app.route('/api/search/cancel', methods=['POST'])
+def api_search_cancel():
+    '''Abandon a running search so a new keyword can start right away.'''
+    payload = request.get_json(silent=True) or {}
+    sid = str(payload.get('sid') or request.args.get('sid') or '').strip()
+    if not sid:
+        return jsonify({'error': '缺少 sid'}), 400
+    return jsonify({'sid': sid, 'cancelled': SEARCHES.cancel(sid)})
 
 
 @app.route('/api/stream/<token>')

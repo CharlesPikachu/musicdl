@@ -40,28 +40,69 @@ function activeSources() {
 /* ------------------------------------------------------------------ */
 $('#searchForm').addEventListener('submit', (e) => { e.preventDefault(); runSearch(); });
 
-function runSearch() {
-  const q = $('#searchInput').value.trim();
-  if (!q) return;
+const searchInput = $('#searchInput');
+const searchBtn = $('#searchBtn');
+searchInput.addEventListener('input', syncSearchBtn);
+
+let searchSeq = 0;          // bumped per run; stale streams must not touch the UI
+let searchSid = null;       // id of the server-side search currently running
+let searching = false;
+let lastQuery = '';         // keyword being searched right now
+
+/* The button is locked only while the same keyword is still searching. The
+   moment the input changes, typing a new search is allowed again. */
+function syncSearchBtn() {
+  searchBtn.disabled = searching && searchInput.value.trim() === lastQuery;
+}
+
+/* Drop the live search: close the SSE stream and tell the server to stop the
+   musicdl workers, so the next keyword can start immediately. */
+function cancelSearch() {
   if (searchES) { searchES.close(); searchES = null; }
+  const sid = searchSid;
+  searchSid = null;
+  searching = false;
+  if (sid) {
+    fetch('/api/search/cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sid }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+}
+
+function runSearch() {
+  const q = searchInput.value.trim();
+  if (!q) return;
+  if (searching && q === lastQuery) return;   // this keyword is already streaming
+
+  cancelSearch();
+  const seq = ++searchSeq;
+  const sid = 'q' + Date.now() + Math.random().toString(36).slice(2, 8);
+  searchSid = sid;
+  lastQuery = q;
+  searching = true;
+  syncSearchBtn();
 
   tracks.clear(); queue = [];
   $('#results').innerHTML = '';
   $('#placeholder').hidden = true;
   $('#resultsHead').hidden = false;
-  $('#searchBtn').disabled = true;
 
   const srcs = activeSources();
   const pending = new Set(srcs);
   let count = 0;
   let finished = false;
+  const alive = () => seq === searchSeq;      // ignore anything from an older run
   setStatus(true, '搜索中…');
 
-  const url = `/api/search?q=${encodeURIComponent(q)}&sources=${srcs.join(',')}`;
+  const url = `/api/search?q=${encodeURIComponent(q)}&sources=${srcs.join(',')}&sid=${sid}`;
   const es = new EventSource(url);
   searchES = es;
 
   es.addEventListener('result', (ev) => {
+    if (!alive()) return;
     const t = JSON.parse(ev.data);
     tracks.set(t.token, t);
     queue.push(t.token);
@@ -71,17 +112,23 @@ function runSearch() {
   });
   es.addEventListener('source_start', () => {});
   es.addEventListener('source_done', (ev) => {
+    if (!alive()) return;
     const d = JSON.parse(ev.data);
     pending.delete(d.source);
   });
   es.addEventListener('source_error', (ev) => {
+    if (!alive()) return;
     const d = JSON.parse(ev.data);
     pending.delete(d.source);
   });
   es.addEventListener('done', () => {
+    if (!alive()) return;
     finished = true;
-    es.close(); searchES = null;
-    $('#searchBtn').disabled = false;
+    es.close();
+    if (searchES === es) searchES = null;
+    searchSid = null;
+    searching = false;
+    syncSearchBtn();
     if (count === 0) {
       $('#resultsHead').hidden = true;
       $('#placeholder').hidden = false;
@@ -93,9 +140,12 @@ function runSearch() {
     }
   });
   es.onerror = () => {
-    if (finished) return;
-    es.close(); searchES = null;
-    $('#searchBtn').disabled = false;
+    if (!alive() || finished) return;
+    es.close();
+    if (searchES === es) searchES = null;
+    searchSid = null;
+    searching = false;
+    syncSearchBtn();
     setStatus(false, count ? `共 ${count} 首` : '');
     if (count === 0) toast('搜索连接中断，请重试');
   };
