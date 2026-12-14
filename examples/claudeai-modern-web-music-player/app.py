@@ -23,6 +23,7 @@ import requests
 from flask import Flask, request, Response, jsonify, send_from_directory, stream_with_context
 
 from musicdl import musicdl
+from musicdl.modules.utils.searchrank import scoresong, parsefilesizebytes, parsedurations, songgroupkey
 
 
 # ---------------------------------------------------------------------------
@@ -116,7 +117,7 @@ class _NullProgress:
     def __getattr__(self, _): return lambda *a, **k: None
 
 
-def _track_payload(song_info, token):
+def _track_payload(song_info, token, keyword='', rank_idx=0):
     '''Serialize a SongInfo into the minimal JSON the frontend needs.'''
     def s(v):
         return '' if v is None else str(v)
@@ -130,10 +131,16 @@ def _track_payload(song_info, token):
         'album': s(song_info.album),
         'ext': ext,
         'file_size': s(song_info.file_size),
+        'file_size_bytes': parsefilesizebytes(song_info),
         'duration': s(song_info.duration),
+        'duration_s': parsedurations(song_info),
+        'bitrate': int(getattr(song_info, 'bitrate', 0) or 0),
         'cover_url': s(song_info.cover_url),
         'has_lyric': bool(getattr(song_info, 'lyric', None)),
         'lossless': ext in {'flac', 'wav', 'ape', 'alac'},
+        'rank_idx': rank_idx,
+        'smart_score': scoresong(song_info, keyword=keyword, rank_idx=rank_idx),
+        'group_key': songgroupkey(song_info),
     }
 
 
@@ -175,14 +182,14 @@ def search_stream(keyword, sources):
             cursors = [0] * len(buckets)
             count = 0
             while True:
-                drained = _drain(buckets, cursors, source, seen_identifiers, seen_lock, emit)
+                drained = _drain(buckets, cursors, source, seen_identifiers, seen_lock, emit, keyword=keyword, base_rank=count)
                 count += drained
                 alive = any(t.is_alive() for t in threads)
                 if not alive or time.time() > deadline:
                     break
                 time.sleep(0.12)
             # final flush of anything that landed at the very end
-            count += _drain(buckets, cursors, source, seen_identifiers, seen_lock, emit)
+            count += _drain(buckets, cursors, source, seen_identifiers, seen_lock, emit, keyword=keyword, base_rank=count)
             timed_out = any(t.is_alive() for t in threads)
             emit('source_done', {'source': source, 'count': count, 'timed_out': timed_out})
         except Exception as err:
@@ -223,7 +230,7 @@ def _safe_search(client, keyword, url, bucket, progress):
         pass
 
 
-def _drain(buckets, cursors, source, seen, lock, emit):
+def _drain(buckets, cursors, source, seen, lock, emit, keyword='', base_rank=0):
     '''Emit every newly-appeared track across all page buckets; dedup by id.'''
     emitted = 0
     for i, bucket in enumerate(buckets):
@@ -237,7 +244,7 @@ def _drain(buckets, cursors, source, seen, lock, emit):
                         continue
                     seen.add(ident)
                 token = REGISTRY.add(song_info, source)
-                emit('result', _track_payload(song_info, token))
+                emit('result', _track_payload(song_info, token, keyword=keyword, rank_idx=base_rank + emitted))
                 emitted += 1
             except Exception:
                 continue
