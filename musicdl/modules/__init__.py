@@ -7,6 +7,7 @@ from .utils import (
     # functions
     cachecookies, resp2json, isvalidresp, safeextractfromdict, printfullline, usesearchheaderscookies, printtable, usedownloadheaderscookies, useparseheaderscookies, legalizestring, optionalimport, cookies2dict, cookies2string, 
     extractdurationsecondsfromlrc, optionalimportfrom, searchdictbykey, cursorpickintable, obtainhostname, hostmatchessuffix, smarttrunctable, colorize, dedupkeeporder, hashablesth, safefunctioncall,
+    scoresong, groupandsortsongs, parsefilesizebytes, parsedurations, songgroupkey,
     # lambda functions
     cleanlrc,
 )
