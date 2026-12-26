@@ -70,7 +70,7 @@ class Transport:
 
 
 class Panel(QObject):
-    event = pyqtSignal(int, object, str, float, object, str)
+    measured = pyqtSignal(int, object, str, float, object, str)
 
     def __init__(self, window):
         super().__init__(window)
@@ -87,7 +87,7 @@ class Panel(QObject):
         self.table.setMaximumHeight(180)
         window.grid.addWidget(self.summary, 13, 0, 1, 7)
         window.grid.addWidget(self.table, 14, 0, 1, 7)
-        self.event.connect(self.record)
+        self.measured.connect(self.record)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.cancelled = Event()
@@ -102,7 +102,7 @@ class Panel(QObject):
 
         def report(*args):
             if not cancelled.is_set():
-                self.event.emit(job, *args)
+                self.measured.emit(job, *args)
 
         def wrap(client, search):
             source = client.music_clients.get("NeteaseMusicClient")
