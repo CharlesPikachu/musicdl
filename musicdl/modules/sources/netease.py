@@ -33,6 +33,7 @@ warnings.filterwarnings('ignore')
 
 '''NeteaseMusicClient'''
 class NeteaseMusicClient(BaseMusicClient):
+    supports_selected_song_id = True
     source = 'NeteaseMusicClient'
     def __init__(self, **kwargs: Unpack[BaseMusicClientKwargs]):
         super(NeteaseMusicClient, self).__init__(**kwargs)
@@ -47,7 +48,8 @@ class NeteaseMusicClient(BaseMusicClient):
     '''_constructsearchurls'''
     def _constructsearchurls(self, keyword: str, rule: dict = None, request_overrides: dict = None):
         # init
-        rule, request_overrides = rule or {}, request_overrides or {}
+        rule, request_overrides = dict(rule or {}), request_overrides or {}
+        selected_id = rule.pop('selected_song_id', None)
         (default_rule := {'s': keyword, 'type': 1, 'limit': 10, 'offset': 0}).update(rule)
         # construct search urls
         search_urls, page_size, count, base_url = [], self.search_size_per_page, 0, 'https://music.163.com/api/cloudsearch/pc'
@@ -55,6 +57,7 @@ class NeteaseMusicClient(BaseMusicClient):
             (page_rule := copy.deepcopy(default_rule))['limit'] = page_size
             page_rule['offset'] = int(count // page_size) * page_size
             search_urls.append({'url': base_url, 'data': page_rule, 'page': int(count // page_size) + 1})
+            if selected_id is not None: search_urls[-1]['selected_song_id'] = selected_id
             count += page_size
         # return
         return search_urls
@@ -685,8 +688,12 @@ class NeteaseMusicClient(BaseMusicClient):
         # successful
         try:
             # --search results
+            selected_id = search_meta.pop('selected_song_id', None)
             (resp := self.post(search_url, **search_meta, **request_overrides)).raise_for_status()
-            for search_result_idx, search_result in enumerate(resp2json(resp)['result']['songs']):
+            songs = resp2json(resp)['result']['songs']
+            if selected_id is not None:
+                songs = [song for song in songs if str(song.get('id')) == str(selected_id)][:1]
+            for search_result_idx, search_result in enumerate(songs):
                 # --update progress
                 progress.update(task_id, description=f'{self.source}._search >>> Start to process the {search_result_idx+1}th search result on page {page_no}', completed=search_result_idx+1, total=search_result_idx+1)
                 # --init song info
