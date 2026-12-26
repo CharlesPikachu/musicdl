@@ -1,0 +1,4 @@
+musicdl
+PyQt6>=6.4
+requests
+pathvalidate
