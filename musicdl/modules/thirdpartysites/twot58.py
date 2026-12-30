@@ -62,7 +62,7 @@ class TwoT58MusicClient(BaseMusicClient):
         headers = {"Referer": verify_resp.url, "Origin": origin, "Content-Type": "application/x-www-form-urlencoded"}
         data = {"csrf_token": csrf_token, "human_check": "on"}
         (resp := self.post(post_url, headers=headers, data=data, allow_redirects=True, timeout=15, **(request_overrides or {}))).raise_for_status()
-        resp.encoding = resp.apparent_encoding
+        resp.encoding = 'utf-8'
         return resp
     '''_search'''
     @usesearchheaderscookies
@@ -73,8 +73,8 @@ class TwoT58MusicClient(BaseMusicClient):
         # successful
         try:
             # --search results
-            (resp := self.get(search_url, allow_redirects=True, **(request_overrides := request_overrides or {}))).raise_for_status(); resp.encoding = resp.apparent_encoding
-            if self._isverifypage(resp.text): resp = self._passhumanverify(resp, request_overrides=request_overrides); (resp := self.get(search_url, allow_redirects=True, **(request_overrides := request_overrides or {}))).raise_for_status(); resp.encoding = resp.apparent_encoding
+            (resp := self.get(search_url, allow_redirects=True, **(request_overrides := request_overrides or {}))).raise_for_status(); resp.encoding = 'utf-8'
+            if self._isverifypage(resp.text): resp = self._passhumanverify(resp, request_overrides=request_overrides); (resp := self.get(search_url, allow_redirects=True, **(request_overrides := request_overrides or {}))).raise_for_status(); resp.encoding = 'utf-8'
             for search_result_idx, search_result in enumerate(self._parsesearchresultsfromhtml(resp.text)):
                 # --update progress
                 progress.update(task_id, description=f'{self.source}._search >>> Start to process the {search_result_idx+1}th search result on page {page_no}', completed=search_result_idx+1, total=search_result_idx+1)

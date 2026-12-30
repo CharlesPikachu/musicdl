@@ -216,11 +216,20 @@ def search_stream(keyword, sources):
 
 
 def _safe_search(client, keyword, url, bucket, progress):
+    # Not every client's _search() accepts progress_id (e.g. KuwoMusicClient in 2.14.x).
+    # Passing it unconditionally raised a TypeError that was swallowed here, so those
+    # sources silently returned 0 results. Retry without it, and log other errors.
+    kwargs = dict(keyword=keyword, search_url=url, request_overrides={},
+                  song_infos=bucket, progress=progress)
     try:
-        client._search(keyword=keyword, search_url=url, request_overrides={},
-                        song_infos=bucket, progress=progress, progress_id=0)
-    except Exception:
-        pass
+        try:
+            client._search(progress_id=0, **kwargs)
+        except TypeError as err:
+            if 'progress_id' not in str(err):
+                raise
+            client._search(**kwargs)
+    except Exception as err:
+        print(f'[search] {type(client).__name__}: {type(err).__name__}: {err}'[:300], flush=True)
 
 
 def _drain(buckets, cursors, source, seen, lock, emit):
