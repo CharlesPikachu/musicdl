@@ -9,7 +9,18 @@ const tracks = new Map();          // token -> payload
 let queue = [];                    // ordered tokens (play order)
 let currentToken = null;
 let searchES = null;
+let arrivalOrder = [];
+let currentSort = 'smart';
+let groupDuplicates = true;
+let expandedGroups = new Set();
 let sources = [];
+let sortTimer = null;
+let pendingSortCount = 0;
+let lastSortAt = 0;
+
+const SORT_BATCH_THRESHOLD = 10;
+const SORT_MIN_INTERVAL_MS = 900;
+const SORT_IDLE_MS = 500;
 
 /* ------------------------------------------------------------------ */
 /* sources / chips                                                     */
@@ -35,6 +46,34 @@ function activeSources() {
   return [...document.querySelectorAll('.chip.on')].map(c => c.dataset.id);
 }
 
+function clearSortTimers() {
+  if (sortTimer) { clearTimeout(sortTimer); sortTimer = null; }
+}
+
+function flushSort() {
+  clearSortTimers();
+  pendingSortCount = 0;
+  lastSortAt = Date.now();
+  if (arrivalOrder.length) applySort(currentSort);
+}
+
+function scheduleSort() {
+  if (currentSort === 'arrival') return;
+  pendingSortCount++;
+  const remaining = SORT_MIN_INTERVAL_MS - (Date.now() - lastSortAt);
+
+  if (pendingSortCount >= SORT_BATCH_THRESHOLD && remaining <= 0) {
+    flushSort();
+    return;
+  }
+
+  clearSortTimers();
+  const wait = pendingSortCount >= SORT_BATCH_THRESHOLD
+    ? remaining
+    : Math.max(SORT_IDLE_MS, remaining);
+  sortTimer = setTimeout(flushSort, wait);
+}
+
 /* ------------------------------------------------------------------ */
 /* search (real-time SSE stream)                                       */
 /* ------------------------------------------------------------------ */
@@ -44,11 +83,15 @@ function runSearch() {
   const q = $('#searchInput').value.trim();
   if (!q) return;
   if (searchES) { searchES.close(); searchES = null; }
+  clearSortTimers();
+  pendingSortCount = 0;
+  lastSortAt = Date.now();
 
-  tracks.clear(); queue = [];
+  tracks.clear(); queue = []; arrivalOrder = []; expandedGroups.clear();
   $('#results').innerHTML = '';
   $('#placeholder').hidden = true;
   $('#resultsHead').hidden = false;
+  $('#sortBar').hidden = true;
   $('#searchBtn').disabled = true;
 
   const srcs = activeSources();
@@ -64,15 +107,21 @@ function runSearch() {
   es.addEventListener('result', (ev) => {
     const t = JSON.parse(ev.data);
     tracks.set(t.token, t);
+    arrivalOrder.push(t.token);
     queue.push(t.token);
     addRow(t);
+    $('#sortBar').hidden = false;
     count++;
     setStatus(true, `已找到 ${count} 首…`);
+    scheduleSort();
   });
   es.addEventListener('source_start', () => {});
   es.addEventListener('source_done', (ev) => {
     const d = JSON.parse(ev.data);
     pending.delete(d.source);
+    if (pendingSortCount > 0 && currentSort !== 'arrival' && (Date.now() - lastSortAt) >= 400) {
+      flushSort();
+    }
   });
   es.addEventListener('source_error', (ev) => {
     const d = JSON.parse(ev.data);
@@ -82,6 +131,7 @@ function runSearch() {
     finished = true;
     es.close(); searchES = null;
     $('#searchBtn').disabled = false;
+    clearSortTimers();
     if (count === 0) {
       $('#resultsHead').hidden = true;
       $('#placeholder').hidden = false;
@@ -89,6 +139,7 @@ function runSearch() {
       $('#placeholder').querySelector('p').textContent = '换个关键词，或在上方启用更多音乐源。';
       setStatus(false, '');
     } else {
+      flushSort();
       setStatus(false, `共 ${count} 首`);
     }
   });
@@ -96,9 +147,117 @@ function runSearch() {
     if (finished) return;
     es.close(); searchES = null;
     $('#searchBtn').disabled = false;
+    clearSortTimers();
+    if (count > 0) flushSort();
     setStatus(false, count ? `共 ${count} 首` : '');
     if (count === 0) toast('搜索连接中断，请重试');
   };
+}
+
+$('#sortSelect').addEventListener('change', (e) => {
+  currentSort = e.target.value;
+  if (arrivalOrder.length) flushSort();
+});
+
+$('#groupToggle').addEventListener('click', () => {
+  groupDuplicates = !groupDuplicates;
+  const btn = $('#groupToggle');
+  btn.classList.toggle('on', groupDuplicates);
+  btn.setAttribute('aria-pressed', String(groupDuplicates));
+  if (arrivalOrder.length) flushSort();
+});
+
+function toggleGroupExpand(groupKey) {
+  if (!groupKey) return;
+  const nextExpanded = !expandedGroups.has(groupKey);
+  if (nextExpanded) expandedGroups.add(groupKey);
+  else expandedGroups.delete(groupKey);
+  for (const li of $('#results').children) {
+    if (li.dataset.groupKey !== groupKey) continue;
+    if (li.classList.contains('row-folded')) {
+      li.classList.toggle('expanded', nextExpanded);
+    } else {
+      const badge = li.querySelector('.fold-badge');
+      if (badge) badge.textContent = nextExpanded ? '收起' : `+${badge.dataset.count}`;
+    }
+  }
+}
+
+function applySort(mode) {
+  const tokens = [...arrivalOrder];
+  if (mode === 'smart') {
+    tokens.sort((a, b) => {
+      const ta = tracks.get(a), tb = tracks.get(b);
+      return (tb.smart_score - ta.smart_score) || ((tb.lossless ? 1 : 0) - (ta.lossless ? 1 : 0)) || ((tb.file_size_bytes || 0) - (ta.file_size_bytes || 0));
+    });
+  } else if (mode === 'size') {
+    tokens.sort((a, b) => {
+      const ta = tracks.get(a), tb = tracks.get(b);
+      return ((tb.lossless ? 1 : 0) - (ta.lossless ? 1 : 0)) || ((tb.file_size_bytes || 0) - (ta.file_size_bytes || 0)) || ((tb.bitrate || 0) - (ta.bitrate || 0));
+    });
+  } else if (mode === 'duration') {
+    tokens.sort((a, b) => (tracks.get(b).duration_s || 0) - (tracks.get(a).duration_s || 0));
+  } else if (mode === 'source') {
+    tokens.sort((a, b) => {
+      const ta = tracks.get(a), tb = tracks.get(b);
+      return String(ta.source).localeCompare(String(tb.source)) || (tb.smart_score - ta.smart_score);
+    });
+  }
+
+  let orderedItems = [];
+  if (groupDuplicates && mode !== 'arrival') {
+    const groups = [];
+    const keyToIdx = new Map();
+    for (const tok of tokens) {
+      const gk = tracks.get(tok)?.group_key || '';
+      if (gk && keyToIdx.has(gk)) {
+        groups[keyToIdx.get(gk)].push(tok);
+      } else {
+        if (gk) keyToIdx.set(gk, groups.length);
+        groups.push([tok]);
+      }
+    }
+    for (const grp of groups) {
+      const gk = tracks.get(grp[0])?.group_key || '';
+      orderedItems.push({ tok: grp[0], folded: false, extraCount: grp.length - 1, groupKey: gk });
+      for (let i = 1; i < grp.length; i++) {
+        orderedItems.push({ tok: grp[i], folded: true, extraCount: 0, groupKey: gk });
+      }
+    }
+  } else {
+    orderedItems = tokens.map((tok) => ({ tok, folded: false, extraCount: 0, groupKey: '' }));
+  }
+
+  queue = orderedItems.map((item) => item.tok);
+  const listEl = $('#results');
+  const rowMap = new Map();
+  for (const li of listEl.children) rowMap.set(li.dataset.token, li);
+  const frag = document.createDocumentFragment();
+  for (const item of orderedItems) {
+    const li = rowMap.get(item.tok);
+    if (!li) continue;
+    li.dataset.groupKey = item.groupKey;
+    const isExpanded = item.folded && (expandedGroups.has(item.groupKey) || item.tok === currentToken);
+    li.classList.toggle('row-folded', item.folded);
+    li.classList.toggle('expanded', isExpanded);
+    const srcEl = li.querySelector('.r-src');
+    if (srcEl) {
+      const oldBadge = srcEl.querySelector('.fold-badge');
+      if (oldBadge) oldBadge.remove();
+      if (item.extraCount > 0) {
+        const badge = document.createElement('button');
+        badge.type = 'button';
+        badge.className = 'fold-badge';
+        badge.dataset.count = String(item.extraCount);
+        badge.title = '展开或收起同曲其他音源';
+        badge.textContent = expandedGroups.has(item.groupKey) ? '收起' : `+${item.extraCount}`;
+        badge.onclick = (e) => { e.stopPropagation(); toggleGroupExpand(item.groupKey); };
+        srcEl.appendChild(badge);
+      }
+    }
+    frag.appendChild(li);
+  }
+  listEl.appendChild(frag);
 }
 
 function setStatus(busy, text) {

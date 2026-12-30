@@ -18,10 +18,10 @@ from concurrent.futures import ThreadPoolExecutor
 from rich.progress import Progress, TextColumn, BarColumn, TimeRemainingColumn, MofNCompleteColumn
 if __name__ == '__main__':
     from __init__ import __version__
-    from modules import BuildMusicClient, LoggerHandle, MusicClientBuilder, SongInfo, BaseMusicClient, smarttrunctable, colorize, printfullline, cursorpickintable
+    from modules import BuildMusicClient, LoggerHandle, MusicClientBuilder, SongInfo, BaseMusicClient, smarttrunctable, colorize, printfullline, cursorpickintable, dedupkeeporder, groupandsortsongs
 else:
     from .__init__ import __version__
-    from .modules import BuildMusicClient, LoggerHandle, MusicClientBuilder, SongInfo, BaseMusicClient, smarttrunctable, colorize, printfullline, cursorpickintable
+    from .modules import BuildMusicClient, LoggerHandle, MusicClientBuilder, SongInfo, BaseMusicClient, smarttrunctable, colorize, printfullline, cursorpickintable, dedupkeeporder, groupandsortsongs
 
 
 '''settings'''
@@ -45,7 +45,7 @@ DEFAULT_MUSIC_SOURCES = ['MiguMusicClient', 'NeteaseMusicClient', 'QQMusicClient
 '''MusicClient'''
 class MusicClient():
     LOSSLESS_QUALITY_DEFINITIONS = {'flac', 'wav', 'alac', 'ape', 'wv', 'tta', 'dsf', 'dff'}
-    def __init__(self, music_sources: list = [], init_music_clients_cfg: dict = {}, clients_threadings: dict = {}, requests_overrides: dict = {}, search_rules: dict = {}):
+    def __init__(self, music_sources: list = [], init_music_clients_cfg: dict = {}, clients_threadings: dict = {}, requests_overrides: dict = {}, search_rules: dict = {}, sort_by: str = 'smart', group_duplicates: bool = True, source_weights: dict = None):
         # prepare and assert
         music_sources = [music_sources] if isinstance(music_sources, str) else music_sources
         assert isinstance(music_sources, Iterable) and isinstance(init_music_clients_cfg, dict) and isinstance(clients_threadings, dict) and isinstance(requests_overrides, dict) and isinstance(search_rules, dict)
@@ -55,7 +55,11 @@ class MusicClient():
         self.search_rules = search_rules
         self.clients_threadings = clients_threadings
         self.requests_overrides = requests_overrides
-        self.music_sources = list(set(music_sources if music_sources else DEFAULT_MUSIC_SOURCES))
+        self.music_sources = dedupkeeporder(music_sources if music_sources else DEFAULT_MUSIC_SOURCES)
+        self.sort_by = sort_by
+        self.group_duplicates = group_duplicates
+        self.source_weights = copy.deepcopy(source_weights) if source_weights else None
+        self._last_keyword = ''
         # init
         self.logger_handle = LoggerHandle(); self.music_clients: dict[str, BaseMusicClient] = dict()
         for music_source in self.music_sources:
@@ -77,17 +81,27 @@ class MusicClient():
         printfullline(ch='-')
         print(BASIC_INFO % (__version__, ', '.join([f'"{v} for {k}"' for k, v in self.work_dirs.items()])))
         printfullline(ch='-')
+    '''sort_search_results'''
+    def sort_search_results(self, search_results: dict[str, list[SongInfo]], keyword: str = None, sort_by: str = None, group_duplicates: bool = None) -> list[tuple[SongInfo, bool]]:
+        return groupandsortsongs(
+            search_results=search_results,
+            keyword=self._last_keyword if keyword is None else keyword,
+            sort_by=self.sort_by if sort_by is None else sort_by,
+            group_duplicates=self.group_duplicates if group_duplicates is None else group_duplicates,
+            source_weights=self.source_weights,
+        )
     '''printandselectsearchresults'''
-    def printandselectsearchresults(self, search_results: dict[str, list[SongInfo]]) -> list[SongInfo]:
+    def printandselectsearchresults(self, search_results: dict[str, list[SongInfo]], keyword: str = None, sort_by: str = None, group_duplicates: bool = None) -> list[SongInfo]:
         print_titles, print_items, song_infos, row_ids, song_info_pointer = ['ID', 'Singers', 'Songname', 'Filesize', 'Duration', 'Album', 'Source'], [], {}, [], 0
-        for _, per_search_results in search_results.items():
-            for search_result in per_search_results:
-                song_info_pointer += 1; song_infos[str(song_info_pointer)] = search_result; row_ids.append(str(song_info_pointer))
-                print_items.append([
-                    colorize(str(song_info_pointer), 'number'), colorize(str(search_result.singers)[:12] + '...' if len(str(search_result.singers)) > 15 else str(search_result.singers), 'singer'), str(search_result.song_name), 
-                    str(search_result.file_size) if search_result.ext not in MusicClient.LOSSLESS_QUALITY_DEFINITIONS else colorize(str(search_result.file_size), 'flac'), str(search_result.duration), str(search_result.album),
-                    colorize('|'.join([str(s).upper() for s in [str(search_result.source).removesuffix('MusicClient'), search_result.root_source] if s]), 'highlight'),
-                ])
+        ordered_results = self.sort_search_results(search_results=search_results, keyword=keyword, sort_by=sort_by, group_duplicates=group_duplicates)
+        for search_result, is_folded in ordered_results:
+            song_info_pointer += 1; song_infos[str(song_info_pointer)] = search_result; row_ids.append(str(song_info_pointer))
+            song_name_display = f"  ↳ {search_result.song_name}" if is_folded else str(search_result.song_name)
+            print_items.append([
+                colorize(str(song_info_pointer), 'number'), colorize(str(search_result.singers)[:12] + '...' if len(str(search_result.singers)) > 15 else str(search_result.singers), 'singer'), song_name_display, 
+                str(search_result.file_size) if search_result.ext not in MusicClient.LOSSLESS_QUALITY_DEFINITIONS else colorize(str(search_result.file_size), 'flac'), str(search_result.duration), str(search_result.album),
+                colorize('|'.join([str(s).upper() for s in [str(search_result.source).removesuffix('MusicClient'), search_result.root_source] if s]), 'highlight'),
+            ])
         if not print_items: self.logger_handle.warning('No songs found from %s' % ', '.join(self.music_sources)); return []
         print(smarttrunctable(headers=print_titles, rows=print_items, no_trunc_cols=[0, 1, 3, 4, 6]))
         picked_ids = cursorpickintable(print_titles, print_items, row_ids, no_trunc_cols=[0, 1, 3, 4, 6])
@@ -104,6 +118,7 @@ class MusicClient():
             self.download(final_selected_song_infos)
     '''search'''
     def search(self, keyword) -> dict[str, list[SongInfo]]:
+        self._last_keyword = keyword
         self.logger_handle.info(f'Searching {colorize(keyword, "highlight")} From {colorize("|".join(self.music_sources), "highlight")}')
         max_workers, main_progress_lock = min(len(self.music_sources), 10), Lock()
         with Progress(TextColumn("{task.description}"), BarColumn(bar_width=None), MofNCompleteColumn(), TimeRemainingColumn(), refresh_per_second=10) as main_process_context:
@@ -152,7 +167,9 @@ class MusicClient():
 @click.option('-r', '--requests-overrides', '--requests_overrides', default=None, help='Requests.get / Requests.post kwargs such as `headers` and `proxies` for each music client as a JSON string.', type=str, show_default=True)
 @click.option('-c', '--clients-threadings', '--clients_threadings', default=None, help='Number of threads used for each music client as a JSON string.', type=str, show_default=True)
 @click.option('-s', '--search-rules', '--search_rules', default=None, help='Search rules for each music client as a JSON string.', type=str, show_default=True)
-def MusicClientCMD(keyword: str, playlist_url: str, music_sources: str, init_music_clients_cfg: str, requests_overrides: str, clients_threadings: str, search_rules: str):
+@click.option('--sort-by', '--sort_by', default='smart', type=click.Choice(['smart', 'quality', 'source', 'none'], case_sensitive=False), help='How to sort aggregated search results.', show_default=True)
+@click.option('--group-duplicates/--no-group-duplicates', default=True, help='Whether to group cross-source duplicate songs together.', show_default=True)
+def MusicClientCMD(keyword: str, playlist_url: str, music_sources: str, init_music_clients_cfg: str, requests_overrides: str, clients_threadings: str, search_rules: str, sort_by: str, group_duplicates: bool):
     # parse playlist url
     assert keyword is None or playlist_url is None, '"playlist_url" and "keyword" could not be set simultaneously'
     # load json string
@@ -161,7 +178,7 @@ def MusicClientCMD(keyword: str, playlist_url: str, music_sources: str, init_mus
     clients_threadings = safe_load_func(clients_threadings); search_rules = safe_load_func(search_rules)
     # instance music client
     music_sources = [ms.strip() for ms in music_sources.replace(' ', '').split(',') if ms.strip()]
-    music_client = MusicClient(music_sources=music_sources, init_music_clients_cfg=init_music_clients_cfg, clients_threadings=clients_threadings, requests_overrides=requests_overrides, search_rules=search_rules)
+    music_client = MusicClient(music_sources=music_sources, init_music_clients_cfg=init_music_clients_cfg, clients_threadings=clients_threadings, requests_overrides=requests_overrides, search_rules=search_rules, sort_by=sort_by, group_duplicates=group_duplicates)
     # switch according to keyword and playlist_url
     if (keyword is None) and (playlist_url is None): music_client.startcmdui()
     elif playlist_url is not None: print(music_client); music_client.download(song_infos=music_client.parseplaylist(playlist_url))
