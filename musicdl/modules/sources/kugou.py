@@ -96,23 +96,6 @@ class KugouMusicClient(BaseMusicClient):
         if song_info.cover_url and isinstance(song_info.cover_url, str) and ('{size}' in song_info.cover_url): song_info.cover_url = song_info.cover_url.format(size=300)
         # return
         return song_info
-    '''_parsewithbakaapi'''
-    def _parsewithbakaapi(self, search_result: dict, request_overrides: dict = None) -> "SongInfo":
-        # init
-        request_overrides, file_hash = {'verify': False, **(request_overrides or {})}, search_result.get('hash') or search_result.get('FileHash')
-        if not (search_result.get('duration') or search_result.get('Duration') or search_result.get('timelen')): search_result.update(self._getsongmetainfo(song_id=file_hash, request_overrides=request_overrides))
-        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",}
-        # parse
-        download_url = requests.get(f"https://api.baka.plus/meting/?server=kugou&type=url&id={file_hash}&br=2000", headers=headers, allow_redirects=True, stream=True, **request_overrides).url
-        with suppress(Exception): duration_in_secs = 0; duration_in_secs = float(search_result.get('duration', 0) or search_result.get('Duration', 0) or 0) or (float(search_result.get('timelen', 0) or 0) / 1000)
-        download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
-        song_info = SongInfo(
-            raw_data={'search': search_result, 'download': {}, 'lyric': {}}, source=self.source, song_name=legalizestring(search_result.get('songname') or search_result.get('SongName') or search_result.get('songname_original') or search_result.get('OriSongName') or search_result.get('filename') or search_result.get('FileName') or search_result.get('name') or search_result.get('Name')), singers=legalizestring(search_result.get('singername') or search_result.get('SingerName') or ', '.join([singer.get('name') for singer in (search_result.get('singerinfo') or search_result.get('Singers') or []) if isinstance(singer, dict) and singer.get('name')])), 
-            album=legalizestring(search_result.get('album_name') or search_result.get('AlbumName') or safeextractfromdict(search_result, ['albuminfo', 'name'], None)), ext=download_url_status['ext'], file_size_bytes=download_url_status['file_size_bytes'], file_size=download_url_status['file_size'], identifier=file_hash, duration_s=duration_in_secs, duration=SongInfoUtils.seconds2hms(duration_in_secs), lyric=None, cover_url=safeextractfromdict(search_result, ['trans_param', 'union_cover'], None) or search_result.get('cover_url') or search_result.get('Image'), download_url=download_url_status['download_url'], download_url_status=download_url_status, 
-        )
-        if song_info.cover_url and isinstance(song_info.cover_url, str) and ('{size}' in song_info.cover_url): song_info.cover_url = song_info.cover_url.format(size=300)
-        # return
-        return song_info
     '''_parsewithlzmhhhapi'''
     def _parsewithlzmhhhapi(self, search_result: dict, request_overrides: dict = None):
         # init
@@ -285,7 +268,7 @@ class KugouMusicClient(BaseMusicClient):
     '''_parsewiththirdpartapis'''
     def _parsewiththirdpartapis(self, search_result: dict, request_overrides: dict = None):
         if self.default_cookies or request_overrides.get('cookies'): return SongInfo(source=self.source)
-        l1_parser_funcs = [self._parsewithbakaapi, ]
+        l1_parser_funcs = []
         l2_parser_funcs = [self._parsewithqqovoapi, self._parsewithlzmhhhapi, self._parsewith90svipapi, self._parsewithtomapi, self._parsewithjbsouapi, self._parsewithxianyuwapi, ] # vip
         l3_parser_funcs = [self._parsewith317akapi, self._parsewithchkszapi, self._parsewithcocodownloaderapi, self._parsewithhaitangwapi, ] # invalid or unstable vip accounts
         for parser_func in (l1_parser_funcs + l2_parser_funcs + l3_parser_funcs):
